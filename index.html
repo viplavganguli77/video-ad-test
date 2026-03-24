@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Video Monetization Test</title>
+
+  <!-- Video.js -->
+  <link href="https://vjs.zencdn.net/8.0.0/video-js.css" rel="stylesheet" />
+  <script src="https://vjs.zencdn.net/8.0.0/video.min.js"></script>
+
+  <!-- Google IMA SDK -->
+  <script src="https://imasdk.googleapis.com/js/sdkloader/ima3.js"></script>
+
+  <!-- Prebid -->
+  <script src="https://cdn.jsdelivr.net/npm/prebid.js@latest/dist/not-for-prod/prebid.js"></script>
+</head>
+
+<body>
+
+<h2>Video Ad Test (GAM → Prebid → Fallback)</h2>
+
+<video
+  id="videoPlayer"
+  class="video-js vjs-default-skin"
+  controls
+  width="640"
+  height="360"
+  autoplay
+  muted>
+</video>
+
+<script>
+var pbjs = pbjs || {};
+pbjs.que = pbjs.que || [];
+
+// ==========================
+// CONFIG
+// ==========================
+
+// ✅ TEST GAM TAG (Google sample VAST)
+var GAM_VAST = "https://pubads.g.doubleclick.net/gampad/ads?iu=/21775744923/external/single_ad_samples&sz=640x480&cust_params=sample_ct%3Dlinear&env=vp&output=vast";
+
+// ✅ Prebid Ad Unit
+var videoAdUnit = {
+  code: 'videoPlayer',
+  mediaTypes: {
+    video: {
+      context: 'instream',
+      playerSize: [640, 360],
+      mimes: ['video/mp4'],
+      protocols: [2,3,5,6],
+      placement: 1
+    }
+  },
+  bids: [
+    {
+      bidder: 'appnexus',
+      params: { placementId: 13144370 } // test placement
+    }
+  ]
+};
+
+// ✅ Fallback VAST
+var FALLBACK = [
+  "https://pubads.g.doubleclick.net/gampad/ads?iu=/21775744923/external/single_ad_samples&sz=640x480&env=vp&output=vast"
+];
+
+// ==========================
+// PLAYER SETUP
+// ==========================
+
+var player = videojs('videoPlayer');
+
+// IMA setup
+var adDisplayContainer = new google.ima.AdDisplayContainer(player.el());
+var adsLoader = new google.ima.AdsLoader(adDisplayContainer);
+
+// ==========================
+// LOAD VAST FUNCTION
+// ==========================
+
+function playVast(vastUrl, nextStep) {
+  console.log("Trying VAST:", vastUrl);
+
+  var adsRequest = new google.ima.AdsRequest();
+  adsRequest.adTagUrl = vastUrl;
+
+  adsLoader.requestAds(adsRequest);
+
+  adsLoader.addEventListener(
+    google.ima.AdsManagerLoadedEvent.Type.ADS_MANAGER_LOADED,
+    function(event) {
+      var adsManager = event.getAdsManager(player.el());
+
+      adsManager.init(640, 360, google.ima.ViewMode.NORMAL);
+      adsManager.start();
+
+      console.log("Ad Played");
+    }
+  );
+
+  adsLoader.addEventListener(
+    google.ima.AdErrorEvent.Type.AD_ERROR,
+    function() {
+      console.log("Ad failed");
+      nextStep();
+    }
+  );
+}
+
+// ==========================
+// STEP 1: GAM
+// ==========================
+
+function callGAM() {
+  console.log("Step 1: GAM");
+
+  playVast(GAM_VAST, callPrebid);
+}
+
+// ==========================
+// STEP 2: PREBID
+// ==========================
+
+function callPrebid() {
+  console.log("Step 2: Prebid");
+
+  pbjs.que.push(function () {
+    pbjs.addAdUnits([videoAdUnit]);
+
+    pbjs.requestBids({
+      timeout: 1000,
+      bidsBackHandler: function () {
+        var targeting = pbjs.getAdserverTargetingForAdUnitCode('videoPlayer');
+        var vastUrl = targeting.hb_vasturl;
+
+        if (vastUrl) {
+          playVast(vastUrl, callFallback);
+        } else {
+          callFallback();
+        }
+      }
+    });
+  });
+}
+
+// ==========================
+// STEP 3: FALLBACK
+// ==========================
+
+function callFallback(index = 0) {
+  console.log("Step 3: Fallback");
+
+  if (index >= FALLBACK.length) {
+    console.log("No ads available");
+    return;
+  }
+
+  playVast(FALLBACK[index], function() {
+    callFallback(index + 1);
+  });
+}
+
+// ==========================
+// START
+// ==========================
+
+// Required for IMA autoplay policies
+player.ready(function () {
+  adDisplayContainer.initialize();
+  callGAM();
+});
+
+</script>
+
+</body>
+</html>
